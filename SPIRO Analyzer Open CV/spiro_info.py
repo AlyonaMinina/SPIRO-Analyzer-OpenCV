@@ -225,7 +225,8 @@ INFO_TOPICS = {
          'from the crown rather than down (a leaf or petiole, also at night). Use lateral roots as landmarks for the primary root (Advanced settings, off by default) '
          'keeps the primary trace from running along an established lateral where the two touch. '
          'Thin straight lines that appear across part of one image (camera readout glitches) '
-         'are removed before tracing. Lateral root count is the number of resolved lateral traces on each seedling. The Curve chart '
+         'are removed before tracing. A root that grows into the plate rim or holder is cut free from it and '
+         'still measured. Lateral root count is the number of resolved lateral traces on each seedling. The Curve chart '
          'count curve sums usable seedling counts, while the bar chart shows mean count per seedling.'),
         ('Fill night gaps',
          'Off by default. When a root length could not be measured in night frames, Fill night gaps between '
@@ -295,8 +296,10 @@ INFO_TOPICS = {
          'and compare the results with and without it.\n'
          'Total length should leave out a root category: change Include in total and use Recalculate total '
          'length; no new tracking is needed.\n'
+         'Two roots lie alongside each other: the shared stretch is given to one seedling, so the other is '
+         'too short in those frames. Trim the frame range, or leave one of them out in the Sample list.\n'
          'One seedling is measured wrongly throughout: clear its Include in the Sample list. Trim the frame range '
-         'to leave out frames after the roots reach the plate edge or each other.\n'
+         'to leave out frames after the roots reach each other.\n'
          'Curves start at different times: change the time reference. Save masks for debugging shows what was '
          'segmented in each frame.'),
         GROWTH_LIVE,
