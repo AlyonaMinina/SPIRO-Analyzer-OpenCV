@@ -31,7 +31,7 @@ from spiro_widgets import (GroupEditor, ROOT_SETTINGS, SHOOT_SETTINGS, SaveIndic
 from tkinter import messagebox, ttk
 
 
-ROOT_ANCHOR_DETECTOR_VERSION = 10  # 10: found in a day frame; 9: seed colour judged against the plate around it; 8: no stemless seed blobs away from the seedling row; 7: no anchors beside pen marks; 6: shoot specks on a root don't pull the anchor down
+ROOT_ANCHOR_DETECTOR_VERSION = 11  # 11: bare seeds kept while they outnumber seedlings with stems; 10: found in a day frame; 9: seed colour judged against the plate around it; 8: no stemless seed blobs away from the seedling row; 7: no anchors beside pen marks; 6: shoot specks on a root don't pull the anchor down
 
 
 def _full_resolution_view(full, display_shape, interior, scale, crop, size):

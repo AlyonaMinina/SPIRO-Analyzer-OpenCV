@@ -384,6 +384,10 @@ def detect_seedlings_in_roi(img: np.ndarray, roi: Tuple, mode: str = 'day') -> L
             labels[min(round(s['cy']) - y0, plant.shape[0] - 1), min(round(s['cx']) - x0, plant.shape[1] - 1)]))
 
     rows = [s['cy'] for s in seeds if stemmed(s)]
+    # Mostly bare seeds: the group is still germinating, and a stray structure with a stem (a rim reflection)
+    # must not set the row that every seed is then judged against.
+    if len(rows) < sum(not stemmed(s) for s in from_seeds):
+        rows = []
 
     def in_row(s):
         return mode == 'night' or not rows or any(abs(s['cy'] - cy) <= BARE_ANCHOR_ROW for cy in rows)
