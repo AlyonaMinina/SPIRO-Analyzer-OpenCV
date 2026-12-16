@@ -181,12 +181,12 @@ Choose the detected germination event for each seedling or a frame to use as tim
 
 **Growth curves and bar charts**
 <br>
-Choose what a chart or the Sample list covers in the menu after "for": the whole Experiment, one plate, or one group on a plate. A group shows each seedling as a thin line with the group mean in bold, and its bars carry a dot per seedling. For length, area and colour, the Curve chart shows group means with 95% confidence bands when at least three seedlings contribute. Bars show the group mean ± standard deviation at 24, 48, 72 hours and subsequent available intervals. Missing observations are left out. Tukey HSD compares groups within each time point. Groups sharing a letter have no statistically detected difference at that interval.
+Choose what a chart or the Sample list covers in the menu after "for": the whole Experiment, one plate, or one group on a plate. A group shows each seedling as a thin line with the group mean in bold, and its bars carry a dot per seedling. For length, area and colour, the Curve chart shows group means with 95% confidence bands when at least three seedlings contribute. Bars show the group mean ± standard deviation at 24, 48, 72 hours and subsequent available intervals. Missing observations are left out. Tukey HSD compares groups within each time point. Groups sharing a letter have no statistically detected difference at that interval. For lengths and shoot area, tick "Growth rate" beside the measurement to chart how fast it grows, in mm/h for roots and mm²/h for shoots. On the Curve chart each seedling's rate is the slope of its values over 6-hour windows, and groups show the mean of those rates. On the Bar chart each bar is the growth over one 24-hour interval (0–24 h, 24–48 h, …) divided by 24; if a seedling is first measured a few hours into the interval, its growth is counted from then. Rates can dip below zero where tracing is noisy.
 <br>
 
 **Live chart**
 <br>
-Plays the plate time-lapse beside a growth chart of one measurement, laid out as in the germination tab, with "Measurement" to choose what is plotted and "Show masks" to draw the traces (the layers ticked in the Plate view). All groups shows group means; one group shows each seedling, with its marker in the colour of its line. "Export GIF / MP4" saves the animation.
+Plays the plate time-lapse beside a growth chart of one measurement, laid out as in the germination tab, with "Measurement" to choose what is plotted and "Show masks" to draw the traces (the layers ticked in the Plate view). "Growth rate" shows a length as its growth rate, as on the Curve chart; it is the same setting as there. All groups shows group means; one group shows each seedling, with its marker in the colour of its line. "Export GIF / MP4" saves the animation.
 <br>
 
 **Review and save results**
@@ -248,12 +248,12 @@ Choose the detected germination event for each seedling or a frame to use as tim
 
 **Growth curves and bar charts**
 <br>
-Choose what a chart or the Sample list covers in the menu after "for": the whole Experiment, one plate, or one group on a plate. A group shows each seedling as a thin line with the group mean in bold, and its bars carry a dot per seedling. For length, area and colour, the Curve chart shows group means with 95% confidence bands when at least three seedlings contribute. Bars show the group mean ± standard deviation at 24, 48, 72 hours and subsequent available intervals. Missing observations are left out. Tukey HSD compares groups within each time point. Groups sharing a letter have no statistically detected difference at that interval.
+Choose what a chart or the Sample list covers in the menu after "for": the whole Experiment, one plate, or one group on a plate. A group shows each seedling as a thin line with the group mean in bold, and its bars carry a dot per seedling. For length, area and colour, the Curve chart shows group means with 95% confidence bands when at least three seedlings contribute. Bars show the group mean ± standard deviation at 24, 48, 72 hours and subsequent available intervals. Missing observations are left out. Tukey HSD compares groups within each time point. Groups sharing a letter have no statistically detected difference at that interval. For lengths and shoot area, tick "Growth rate" beside the measurement to chart how fast it grows, in mm/h for roots and mm²/h for shoots. On the Curve chart each seedling's rate is the slope of its values over 6-hour windows, and groups show the mean of those rates. On the Bar chart each bar is the growth over one 24-hour interval (0–24 h, 24–48 h, …) divided by 24; if a seedling is first measured a few hours into the interval, its growth is counted from then. Rates can dip below zero where tracing is noisy.
 <br>
 
 **Live chart**
 <br>
-Plays the plate time-lapse beside a growth chart of one measurement, laid out as in the germination tab, with "Measurement" to choose what is plotted and "Show masks" to draw the shoot outlines. "Export GIF / MP4" saves the animation.
+Plays the plate time-lapse beside a growth chart of one measurement, laid out as in the germination tab, with "Measurement" to choose what is plotted and "Show masks" to draw the shoot outlines. "Growth rate" shows the shoot area as its growth rate, as on the Curve chart; it is the same setting as there. "Export GIF / MP4" saves the animation.
 <br>
 
 **Review and save results**
@@ -316,7 +316,7 @@ Everything is saved inside the experiment folder, in a folder called Analysis:
 - Germination, Root system and Shoot system: one folder per save, named with the date and time and the plates it holds. Results are saved after every tracking run, with "Save results", and when you move on to another plate after changing the previous one. A save that only adds to the newest earlier save (same settings, same results for the plates already saved) replaces it, so analysing plate after plate gives one complete save. Any other save gets a new folder, so earlier results are kept. Root and shoot saves hold a folder for each time reference used: "Normalized to the selected frame" and "Normalized to the germination time".
 - Time-lapse stacks: the drift-corrected TIFF stacks, GIFs or MP4 videos.
 - Working session: lets SPIRO Analyzer reopen the experiment where you left it.
-- .tracking cache: each tracked plate, so a closed or crashed session needs no re-tracking. It is used only while the images, groups, settings and program version are unchanged, and can be deleted to save space.
+- .tracking cache: each tracked plate, so a closed or crashed session needs no re-tracking. Reopening the experiment or its last session brings back the masks and charts of every plate whose images, groups and settings are unchanged. Results tracked by an earlier version of SPIRO Analyzer are brought back too, and the tab's status line says that tracking again would update them. The cache can be deleted to save space.
 
 When you close SPIRO Analyzer with results that changed since the last save, it asks whether to save them first.
 

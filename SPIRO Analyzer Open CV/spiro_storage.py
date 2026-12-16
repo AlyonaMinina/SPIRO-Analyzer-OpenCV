@@ -24,7 +24,8 @@ unchanged replaces it (_superseded_save): analysing plate after plate grows one 
 A save waits while tracking runs, and a second save of the same tab waits for the first.
 
 The tracking cache (GrowthCache) is written as soon as a plate is tracked and used again only when everything
-tracking depended on, including the tracking code itself, is unchanged.
+tracking depended on (images, seedlings, settings) is unchanged. Results tracked by an earlier version of the
+tracking code are restored too, with a note that tracking again would update them.
 """
 
 import csv
@@ -58,17 +59,23 @@ from tkinter import filedialog, messagebox
 TRACKING_CACHE_FOLDER = '.tracking cache'
 
 
-TRACKING_CACHE_VERSION = 1
+# 2: the tracking code is stored beside the key, not in it.
+TRACKING_CACHE_VERSION = 2
 
 
 _CODE_VERSION = []
 
 
 def tracking_code_version():
-    """A digest of the tracking code: results tracked by older code are never reused."""
+    """A digest of the tracking code, stored with each cached result: results tracked by older code are
+    restored, with a note that tracking again would update them."""
     if not _CODE_VERSION:
         _CODE_VERSION.append(hashlib.sha1(Path(track_growth.__code__.co_filename).read_bytes()).hexdigest())
     return _CODE_VERSION[0]
+
+
+def _plates(pids):
+    return f'plate{"s" if len(pids) > 1 else ""} {", ".join(pids)}'
 
 
 class GrowthCache:
@@ -93,7 +100,8 @@ class GrowthCache:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 partial = path.with_suffix('.partial')
                 with gzip.open(partial, 'wb', compresslevel=3) as file:
-                    pickle.dump({'key': key, 'result': result}, file, protocol=pickle.HIGHEST_PROTOCOL)
+                    pickle.dump({'key': key, 'code': tracking_code_version(), 'result': result}, file,
+                                protocol=pickle.HIGHEST_PROTOCOL)
                 partial.replace(path)
             except Exception as error:      # the cache only saves time; tracking and saving go on without it
                 print(f'[Tracking cache] {path.name}: {error}')
@@ -102,10 +110,11 @@ class GrowthCache:
 
     def load_cached(self):
         """On opening an experiment: take each plate's cached tracking result whose inputs all still match,
-        so plates tracked before need no re-tracking. Anything changed since is tracked again as usual."""
+        so plates tracked before need no re-tracking, also after an update of the Analyzer (the status says so).
+        A plate whose groups, seedlings, settings or images changed since is tracked again as usual."""
         if not self.app.experiment:
             return
-        loaded = []
+        loaded, older = [], []
         for pid in sorted(self.app.experiment.plates):
             path = self._cache_path(pid)
             if pid in self.results or path is None or not path.is_file():
@@ -124,6 +133,8 @@ class GrowthCache:
             if cached.get('key') == key:
                 self.results[pid] = cached['result']
                 loaded.append(pid)
+                if cached.get('code') != tracking_code_version():
+                    older.append(pid)
         if loaded:
             self._data_changed()
             # Saved already, unless the Analyzer stopped between tracking and saving: then closing asks.
@@ -131,8 +142,11 @@ class GrowthCache:
             self.update_state()
             self.refresh_progress()
             self.render()
-            self.status.set(f'Tracking results restored for plate{"s" if len(loaded) > 1 else ""} '
-                            f'{", ".join(loaded)}.')
+            note = f'Tracking results restored for {_plates(loaded)}.'
+            if older:
+                note += (f' {_plates(older).capitalize()} {"were" if len(older) > 1 else "was"} tracked by an '
+                         f'earlier version of SPIRO Analyzer; track again to update.')
+            self.status.set(note)
 
     def _saved_plates(self):
         """The plates in this assay's newest save."""

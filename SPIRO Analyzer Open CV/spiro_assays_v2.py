@@ -7,7 +7,8 @@ from matplotlib.ticker import MaxNLocator
 
 from spiro_charts import (GROWTH_METRICS, LATERAL_ROOT_COUNT, _change_grid, _chart_foreground, _endpoint_hours,
                           _endpoint_observations, _figure, _group_curve, _group_curve_records, _growth_measurement_excluded,
-                          _legend, _seed_series, add_hover, group_colors, shade_nights, tukey_letters, value_text)
+                          _legend, _sample, _seed_series, add_hover, group_colors, shade_nights, tukey_letters,
+                          value_text)
 from spiro_growth import SHOOT_GREEN_RED, SHOOT_GREEN_BLUE, SHOOT_COLOUR_METRICS
 
 
@@ -33,6 +34,67 @@ ROOT_LAYERS = {'primary': ('Primary', '#a5d1f1'), 'laterals': ('Lateral', '#c886
 SHOOT_LAYERS = {'shoot': ('Shoot outline', '#efb9c9')}
 GERMINATION = 'Since germination'
 SELECTED_FRAME = 'Since selected frame'
+# Growth rates. Curves: each seedling's slope over a sliding window, then the group mean of those slopes
+# (the slope of a group mean would jump whenever a seedling joins or leaves the group). Bars: each seedling's
+# growth over each 24-hour interval. Lengths in cm become mm/h, areas in µm² become mm²/h.
+RATE_WINDOW_H = 6.0
+# A 24-hour interval whose start is not measured starts at the seedling's first value, if it comes this soon.
+RATE_LATE_START_H = 6.0
+RATE_INTERVAL_H = 24
+_RATE_UNITS = (('_length_cm', ' length (cm)', '_growth_rate_mm_per_h', ' growth rate (mm/h)', 10.0),
+               ('_area_um2', ' area (µm²)', '_area_growth_rate_mm2_per_h', ' area growth rate (mm²/h)', 1e-6))
+
+
+def growth_rate(metric, label):
+    """(rate metric, its label, factor from the metric's unit per hour) for a length or area, else None:
+    'root_length_cm', 'Primary root length (cm)' -> 'root_growth_rate_mm_per_h', 'Primary root growth rate
+    (mm/h)', 10."""
+    for key_end, label_end, rate_key, rate_label, factor in _RATE_UNITS:
+        if metric.endswith(key_end) and label.endswith(label_end):
+            return (metric[:-len(key_end)] + rate_key, label[:-len(label_end)] + rate_label, factor)
+    return None
+
+
+def rate_tracks(tracks, factor, window=RATE_WINDOW_H):
+    """Seedling series of growth rates: at each measured frame, the least-squares slope of the frames within
+    ±window/2 h, times factor. A slope needs 3 frames spanning at least window/4 h, and never reaches across a
+    gap, an exclusion or a missing value."""
+    half = window / 2
+    rates = {}
+    for key, (x, y, gap) in tracks.items():
+        rate = np.full(len(x), np.nan)
+        measured = np.isfinite(y)
+        breaks = np.flatnonzero((np.diff(x) > gap) | ~measured[:-1] | ~measured[1:]) + 1
+        for run in np.split(np.arange(len(x)), breaks):
+            run = run[measured[run]]
+            if len(run) < 3:
+                continue
+            xs, ys = x[run], y[run]
+            for index, centre in zip(run, xs):
+                inside = np.abs(xs - centre) <= half + 1e-6
+                if inside.sum() >= 3 and np.ptp(xs[inside]) >= half / 2:
+                    rate[index] = np.polyfit(xs[inside], ys[inside], 1)[0] * factor
+        if np.isfinite(rate).any():
+            rates[key] = (x, rate, gap)
+    return rates
+
+
+def _interval_rates(tracks, hour, factor):
+    """(seedling, growth rate) over the 24 hours ending at hour: the change between the values at both ends
+    per hour. An unmeasured start is replaced by the seedling's first value if it comes within
+    RATE_LATE_START_H (a root since germination is often first traced an hour or two later)."""
+    start = hour - RATE_INTERVAL_H
+    for key, (times, values, gap) in tracks.items():
+        end = _sample(times, values, gap, hour)
+        if end is None:
+            continue
+        begin, first = start, _sample(times, values, gap, start)
+        if first is None:
+            late = np.flatnonzero(np.isfinite(values) & (times > start) & (times <= start + RATE_LATE_START_H))
+            if not late.size:
+                continue
+            begin, first = times[late[0]], values[late[0]]
+        yield key, (end - first) / (hour - begin) * factor
 
 
 def load_growth_normalization(saved, plates):
@@ -94,13 +156,15 @@ def track_identities(records):
 
 def metric_name(label):
     """A metric label without its unit, for titles and file names: 'Total root length (cm)' -> 'Total root length'."""
-    return re.sub(r' \((?:cm|mm|µm²|cm²|px)\)$', '', label)
+    return re.sub(r' \((?:cm|mm|µm²|cm²|px|mm/h|mm²/h)\)$', '', label)
 
 
 def assay_chart(tracks, label, normalization, groups=(), scope='', *,
                 metric=None, identities=None, estimates=None, group=None, colors=None, nights=(), fills=None,
-                on='', mean=None):
+                on='', mean=None, rate=False):
     """Individual seedlings of one group (group), else group means.
+
+    rate: the tracks are growth rates (from rate_tracks), which may fall below zero.
 
     identities from track_identities() adds seedling and frame hover labels to seedling charts. colors
     (group -> colour) fixes the group colours and keeps groups in the order given, as Combined analysis does.
@@ -136,6 +200,8 @@ def assay_chart(tracks, label, normalization, groups=(), scope='', *,
     else:
         title = f'{name} for all groups{where} · Mean and 95% CI (band for n ≥ 3)'
         colors = chosen or group_colors(groups)
+    if rate:
+        title += f'\nEach seedling\'s rate is its slope over {RATE_WINDOW_H:g}-hour windows'
     if scope:
         title += f'\n{scope}'
     figure, ax = _figure(title, label, f'Hours {normalization.lower()}')
@@ -211,7 +277,7 @@ def assay_chart(tracks, label, normalization, groups=(), scope='', *,
     elif tracks:
         grid = _change_grid(tracks, discrete=discrete)
         for group in groups:
-            count, mean, lower, upper = _group_curve(tracks, group, grid, discrete=discrete)
+            count, mean, lower, upper = _group_curve(tracks, group, grid, None if rate else 0.0, discrete=discrete)
             if count.any():
                 values = np.rint(count * mean) if discrete else mean
                 ax.plot(grid, values, color=colors[group], label=group,
@@ -232,7 +298,10 @@ def assay_chart(tracks, label, normalization, groups=(), scope='', *,
                 ha='center', color=_chart_foreground())
     elif normalization == SELECTED_FRAME and ax.get_xlim()[0] < 0 < ax.get_xlim()[1]:
         ax.axvline(0, color='#787878', linewidth=1)
-    ax.set_ylim(bottom=0)
+    if rate:
+        ax.axhline(0, color='#787878', linewidth=1)
+    else:
+        ax.set_ylim(bottom=0)
     if discrete:
         ax.yaxis.set_major_locator(MaxNLocator(integer=True))
     _legend(ax)
@@ -279,22 +348,38 @@ def assay_statistics(tracks, metric, groups=()):
     return _group_curve_records(tracks, metric, groups), assay_endpoints(tracks, metric, groups)
 
 
-def assay_endpoint_values(tracks, metric):
-    """(group, hour) -> each seedling's value at the 24-hour endpoints, drawn as dots on bar charts."""
+def assay_rate_statistics(tracks, rate, groups=()):
+    """Curve and 24-hour interval statistics of the growth rate (rate from growth_rate) of size tracks."""
+    key, _, factor = rate
+    groups = sorted(set(groups) | {group for _, group, _ in tracks})
+    return _group_curve_records(rate_tracks(tracks, factor), key, groups), assay_endpoints(tracks, key, groups, rate)
+
+
+def _observations(tracks, hour, discrete, rate):
+    if rate is None:
+        return _endpoint_observations(tracks, hour, discrete=discrete)
+    return _interval_rates(tracks, hour, rate[2])
+
+
+def assay_endpoint_values(tracks, metric, rate=None):
+    """(group, hour) -> each seedling's value at the 24-hour endpoints, drawn as dots on bar charts; with rate
+    (from growth_rate), its growth rate over the 24 hours before."""
     discrete = metric == LATERAL_ROOT_COUNT
     values = {}
     for hour in _endpoint_hours(tracks, discrete=discrete):
-        for (_, group, _), value in _endpoint_observations(tracks, hour, discrete=discrete):
+        for (_, group, _), value in _observations(tracks, hour, discrete, rate):
             values.setdefault((group, hour), []).append(value)
     return values
 
 
-def assay_endpoints(tracks, metric, groups):
+def assay_endpoints(tracks, metric, groups, rate=None):
+    """Group means and Tukey letters at the 24-hour endpoints. With rate (from growth_rate), of the growth rate
+    over the 24 hours before each endpoint; the rows then name the rate as their metric."""
     discrete = metric == LATERAL_ROOT_COUNT
     endpoints = []
     for hour in _endpoint_hours(tracks, discrete=discrete):
         values_by_group = {group: [] for group in groups}
-        for (_, group, _), value in _endpoint_observations(tracks, hour, discrete=discrete):
+        for (_, group, _), value in _observations(tracks, hour, discrete, rate):
             if group in values_by_group:
                 values_by_group[group].append(value)
         samples = {group: np.asarray(values) for group, values in values_by_group.items()}
@@ -303,7 +388,8 @@ def assay_endpoints(tracks, metric, groups):
         letters = tukey_letters(samples)
         for group, values in samples.items():
             n = len(values)
-            endpoints.append(dict(metric=metric, group=group, hours_from_reference=hour, n=n,
+            interval = {} if rate is None else {'interval_start_hours': hour - RATE_INTERVAL_H}
+            endpoints.append(dict(metric=metric, group=group, **interval, hours_from_reference=hour, n=n,
                                   mean=float(values.mean()) if n else None,
                                   std_dev=float(values.std(ddof=1)) if n >= 2 else None,
                                   tukey_hsd_cld=letters.get(group, '')))

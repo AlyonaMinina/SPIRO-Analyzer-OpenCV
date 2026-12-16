@@ -8,10 +8,10 @@ import threading
 import tkinter as tk
 from PIL import Image
 from pathlib import Path
-from spiro_assays_v2 import (GERMINATION, LATERAL_ROOT_COUNT, ROOT_TOTAL_COMPONENTS, SELECTED_FRAME,
+from spiro_assays_v2 import (GERMINATION, LATERAL_ROOT_COUNT, RATE_INTERVAL_H, ROOT_TOTAL_COMPONENTS, SELECTED_FRAME,
                              assay_chart, assay_crossing_estimates, assay_endpoint_values, assay_endpoints,
-                             assay_night_fills, assay_statistics, assay_tracks, metric_name,
-                             selected_system_total, track_identities)
+                             assay_night_fills, assay_rate_statistics, assay_statistics, assay_tracks, growth_rate,
+                             metric_name, rate_tracks, selected_system_total, track_identities)
 from spiro_base import (BAR_CHART_VIEW, BG, CURVE_CHART_VIEW, FG, PANEL, PLATE_VIEW, ROI_OUTLINE,
                         RoundedButton, SAMPLE_LIST_VIEW, ScopeChooser, UI_FONT, UI_FONT_SM, YELLOW,
                         _preview_geometry, _preview_zoom, piltk, plate_labels, playback_delay, rounded_piltk)
@@ -24,7 +24,7 @@ from spiro_growth import (GROWTH_SEGMENTATION_DEFAULTS, ROOT_SEGMENTATION_DEFAUL
 from spiro_growth_debug import growth_debug_steps, write_growth_debug
 from spiro_live import GrowthHost, LIVE_CHART_VIEW, LivePanel
 from spiro_seeds import GerminationResult, detect_seedlings_in_roi, number_in_groups
-from spiro_storage import GrowthCache, TRACKING_CACHE_VERSION, tracking_code_version
+from spiro_storage import GrowthCache, TRACKING_CACHE_VERSION
 from spiro_style import HEADING, HINT, MASK_CASING, mask_swatch
 from spiro_widgets import (GroupEditor, ROOT_SETTINGS, SHOOT_SETTINGS, SaveIndicator, SegmentationSettings,
                            StepSidebar)
@@ -219,6 +219,9 @@ class SystemAssay(GrowthCache):
         self.metric = tk.StringVar(value=labels[0])
         self.metric_combo = ttk.Combobox(top, textvariable=self.metric, values=labels, width=28,
                                          state='readonly', font=UI_FONT)
+        # Charts of a length or area can show its growth rate instead; the live chart shares the setting.
+        self.as_rate = tk.BooleanVar(value=False)
+        self.rate_check = ttk.Checkbutton(top, text='Growth rate', variable=self.as_rate, command=self.render)
         # Filled by the live chart; shown with it.
         self.live_top, self.live_options = ttk.Frame(top), ttk.Frame(player)
         self.metric_combo.bind('<<ComboboxSelected>>', lambda _e: self.render())
@@ -1112,6 +1115,7 @@ class SystemAssay(GrowthCache):
             self.legend.pack(anchor='center', pady=4)
         content = self.review_panel if view == SAMPLE_LIST_VIEW else self.live if live else self.canvas
         content.pack(fill='both', expand=True)
+        self.rate_check.pack_forget()
         if view in (PLATE_VIEW, LIVE_CHART_VIEW):
             self.metric_combo.pack_forget()
             self.scope_box.pack_forget()
@@ -1132,6 +1136,7 @@ class SystemAssay(GrowthCache):
                 self.hint.set('')
             else:
                 self.metric_combo.pack(side='left')
+                self.rate_check.pack(side='left', padx=(8, 0))
                 self.hint.set('Point at the chart: identify data')
         self.render()
 
@@ -1156,9 +1161,14 @@ class SystemAssay(GrowthCache):
             self.scope.show()
             plate, group = self.scope.chosen()
             mode, _ = self._time_settings(plate or self.pid)
-            key = (kind, self.pid, self.metric.get(), mode, plate, group)
+            metric = next(k for k, label in self.metrics.items() if label == self.metric.get())
+            # Counts and colour ratios have no growth rate.
+            rate = growth_rate(metric, self.metrics[metric])
+            self.rate_check.configure(state='normal' if rate else 'disabled')
+            if not self.as_rate.get():
+                rate = None
+            key = (kind, self.pid, self.metric.get(), mode, plate, group, rate)
             if self._chart is None or self._chart[0] != key:
-                metric = next(k for k, label in self.metrics.items() if label == self.metric.get())
                 data = [r for r in self.records(mode, use_plate_normalization=True)
                         if plate in (None, r['plate_id']) and group in (None, r['group'])]
                 groups = {r['group'] for r in data}
@@ -1175,6 +1185,8 @@ class SystemAssay(GrowthCache):
                 def draw(data):
                     # Group means and statistics include filled nights.
                     tracks = assay_tracks(data, metric, night_fills=True)
+                    if rate:
+                        return _rate_chart(kind, data, tracks, metric, rate, mode, groups, scope, place, group)
                     if kind == BAR_CHART_VIEW:
                         endpoints = assay_endpoints(tracks, metric, sorted(groups))
                         return endpoint_figure(endpoints, metric, 'hours_from_reference', self.metrics,
@@ -1554,7 +1566,8 @@ class SystemAssay(GrowthCache):
 
     def _tracking_inputs(self, pid, frames, assigned, drift):
         """What tracking a plate uses, and a key that changes whenever any of it does: frames, seedlings,
-        germination onsets, scale, drift correction, segmentation settings and the tracking code."""
+        germination onsets, scale, drift correction and segmentation settings. The tracking code is kept apart
+        (see load_cached), so an update of the Analyzer does not discard results tracked before it."""
         # All existing anchors help reject merged components. Only seedlings
         # selected by a group receive an onset and generate measurements.
         included = {s['id']: s for s in assigned}
@@ -1567,7 +1580,7 @@ class SystemAssay(GrowthCache):
         # Group names and conditions only label results, so they stay out of the key.
         r = lambda value: None if value is None else round(float(value), 3)
         key = self.app._fingerprint({
-            'cache': TRACKING_CACHE_VERSION, 'code': tracking_code_version(), 'plate': pid,
+            'cache': TRACKING_CACHE_VERSION, 'plate': pid,
             'frames': [Path(frame.path).name for frame in frames],
             'seeds': sorted((int(s['id']), r(s['cx']), r(s['cy']), s.get('roi_id'), s['id'] in included)
                             for s in seeds),
@@ -1762,7 +1775,9 @@ class SystemAssay(GrowthCache):
             total_cohorts.setdefault(row['total_components'], []).append(row)
         self.app._write_rows(out/f'{slug}_measurements_{suffix}.csv', _named_groups(records))
         all_curves, all_endpoints = [], []
+        rate_curves, rate_endpoints = [], []
         for metric, label in self.metrics.items():
+            rate = growth_rate(metric, label)
             # Totals summed from different root parts are kept apart.
             cohorts = sorted(total_cohorts.items()) if metric == self.total_metric else [('', records)]
             # Charts go in a folder per measurement, named as the views are: Curve chart for all groups, …
@@ -1784,14 +1799,32 @@ class SystemAssay(GrowthCache):
                         nights=_chart_nights(part)),
                         [r for r in cohort if r['group'] == group])
                     chart.savefig(charts/f'{CURVE_CHART_VIEW} for group {file_name(group)}{selection}.png')
+                if rate:
+                    # Growth-rate charts beside the size charts: Growth rate curve chart for all groups, …
+                    for kind in (CURVE_CHART_VIEW, BAR_CHART_VIEW):
+                        chart = _by_condition(lambda part: _rate_chart(
+                            kind, part, assay_tracks(part, metric, night_fills=True), metric, rate, mode, groups,
+                            scope), cohort, share_x=kind != BAR_CHART_VIEW)
+                        chart.savefig(charts/f'Growth rate {kind.lower()} for all groups{selection}.png')
+                    for group in sorted({r['group'] for r in cohort}):
+                        chart = _by_condition(lambda part: _rate_chart(
+                            CURVE_CHART_VIEW, part, assay_tracks(part, metric, night_fills=True), metric, rate,
+                            mode, groups, scope, group=group), [r for r in cohort if r['group'] == group])
+                        chart.savefig(charts/f'Growth rate {CURVE_CHART_VIEW.lower()} for group '
+                                             f'{file_name(group)}{selection}.png')
                 # Groups are compared within each condition.
                 endpoints = []
                 for condition, part in _condition_parts(cohort):
                     within = {} if condition is None else {'condition': condition}
-                    curves, ends = assay_statistics(assay_tracks(part, metric, night_fills=True), metric,
-                                                    {r['group'] for r in part})
+                    tracks = assay_tracks(part, metric, night_fills=True)
+                    part_groups = {r['group'] for r in part}
+                    curves, ends = assay_statistics(tracks, metric, part_groups)
                     all_curves.extend({**within, **row, 'total_components': scope} for row in curves)
                     endpoints.extend({**within, **row} for row in ends)
+                    if rate:
+                        curves, ends = assay_rate_statistics(tracks, rate, part_groups)
+                        rate_curves.extend({**within, **row, 'total_components': scope} for row in curves)
+                        rate_endpoints.extend({**within, **row, 'total_components': scope} for row in ends)
                 all_endpoints.extend(dict(row, total_components=scope) for row in endpoints)
                 if endpoints:
                     chart = _by_condition(lambda rows: endpoint_figure(
@@ -1803,7 +1836,9 @@ class SystemAssay(GrowthCache):
         if LATERAL_ROOT_COUNT in self.metrics:
             for row in all_curves:
                 row.setdefault('total_lateral_roots', None)
-        for rows, name in ((all_curves, 'curve_statistics'), (all_endpoints, 'endpoint_statistics')):
+        for rows, name in ((all_curves, 'curve_statistics'), (all_endpoints, 'endpoint_statistics'),
+                           (rate_curves, 'growth_rate_curve_statistics'),
+                           (rate_endpoints, 'growth_rate_interval_statistics')):
             if rows:
                 self.app._write_rows(out/f'{slug}_{name}_{suffix}.csv', _named_groups(rows))
 
@@ -1822,6 +1857,24 @@ def _by_condition(draw, records, *, share_x=True):
     if None in parts:
         return draw(records)
     return condition_panels(parts, lambda condition: draw(parts[condition]), share_x=share_x)
+
+
+def _rate_chart(kind, data, tracks, metric, rate, mode, groups, scope='', place='', group=None):
+    """The growth-rate chart of metric: its curve chart (the seedlings of group, if given) or its bar chart of
+    24-hour intervals. rate is from growth_rate; tracks are the metric's values with filled nights, which group
+    means and statistics use. Seedling lines leave filled nights and crossing estimates out."""
+    key, label, factor = rate
+    if kind == BAR_CHART_VIEW:
+        return endpoint_figure(assay_endpoints(tracks, key, sorted(groups), rate), key, 'hours_from_reference',
+                               {key: label}, f'Hours {mode.lower()}', sorted(groups),
+                               scope=' · '.join(filter(None, (scope, place))), interval=RATE_INTERVAL_H,
+                               points=assay_endpoint_values(tracks, metric, rate) if group else None)
+    if group is not None:
+        return assay_chart(rate_tracks(assay_tracks(data, metric), factor), label, mode, groups, scope, metric=key,
+                           group=group, on=place, identities=track_identities(data), mean=rate_tracks(tracks, factor),
+                           nights=_chart_nights(data), rate=True)
+    return assay_chart(rate_tracks(tracks, factor), label, mode, groups, scope, metric=key, on=place,
+                       nights=_chart_nights(data), rate=True)
 
 
 def _chart_nights(records):

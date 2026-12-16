@@ -13,7 +13,8 @@ GROWTH_LIVE = (
     'Live chart',
     'Plays the plate beside a growth chart of one measurement; the frame slider moves both. It is laid out as '
     'in the germination tab, with Measurement to choose what is plotted and Show masks to draw the traces (the '
-    'layers ticked in the Plate view). All groups shows group means on the plate. One group shows each '
+    'layers ticked in the Plate view). Growth rate shows a length or area as its growth rate, as on the Curve '
+    'chart; it is the same setting as there. All groups shows group means on the plate. One group shows each '
     'seedling, with the image cropped to the group and each marker in the colour of its line. The time axis '
     'counts hours since the selected frame, so one cursor marks the frame for every seedling; the chart covers '
     'the analysed frames. Style shows the complete curves with a moving cursor (Cursor) or draws them as the '
@@ -27,7 +28,9 @@ GROWTH_SAVED = (
     'If plates use different references, every plate is saved under each of them. Each folder '
     'has the per-seedling measurements and the curve and bar chart statistics as CSV files, and a folder of '
     'PNG charts for each measurement: Curve chart for all groups, Curve chart for group … (each seedling of the '
-    'group, across plates), and Bar chart for all groups (at 24-hour intervals). '
+    'group, across plates), and Bar chart for all groups (at 24-hour intervals). Lengths and shoot area also get '
+    'the same charts of their growth rate (Growth rate curve chart …, Growth rate bar chart …), with their '
+    'statistics in the growth_rate CSV files. '
     'Group names are the names given to the test groups. Session parameters holds the session, the settings '
     'and the optional masks.',
 )
@@ -54,7 +57,12 @@ GROWTH_BARS = (
     'with 95% confidence bands when at least three seedlings contribute. Bars show the group mean ± '
     'standard deviation at 24, 48, 72 hours and subsequent available intervals. '
     'Missing observations are left out. Tukey HSD compares groups within each time point. Groups sharing '
-    'a letter have no statistically detected difference at that interval.',
+    'a letter have no statistically detected difference at that interval. '
+    'For lengths and shoot area, tick Growth rate beside the measurement to chart how fast it grows, in mm/h '
+    'for roots and mm²/h for shoots. On the Curve chart each seedling’s rate is the slope of its values over '
+    '6-hour windows, and groups show the mean of those rates. On the Bar chart each bar is the growth over one '
+    '24-hour interval (0–24 h, 24–48 h, …) divided by 24; if a seedling is first measured a few hours into '
+    'the interval, its growth is counted from then. Rates can dip below zero where tracing is noisy.',
 )
 
 
@@ -80,7 +88,9 @@ INFO_TOPICS = {
     ),
     'Image preparation': (
         ('Open the time-lapse',
-         'Open an experiment folder or load a saved session. SPIRO reads plate numbers, timestamps and day or night '
+         'Open an experiment folder or load a saved session. Reopening an experiment brings back its germination '
+         'results and, for every plate whose images, groups and settings are unchanged, the root and shoot masks '
+         'and charts, so nothing needs tracking again. SPIRO reads plate numbers, timestamps and day or night '
          'labels from SPIRO filenames. Experiment information shows the frame counts for each plate. Edit experiment '
          'start shifts the timestamps in the image filenames and file times by the same amount, preserving the '
          'intervals between images.'),

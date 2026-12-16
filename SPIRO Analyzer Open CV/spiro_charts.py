@@ -648,9 +648,12 @@ def _endpoint_hours(tracks, *, discrete=False):
 
 
 def endpoint_figure(stats, metric, time_key='hours_since_germination', labels=GROWTH_METRICS,
-                    time_label='Hours since germination', order=None, *, unit='seedlings', scope='', points=None):
-    """Bars of the group means ± SD at each endpoint; points ((group, hour) -> values) adds a dot per seedling."""
-    title = f'{labels[metric]} · Mean ± SD of {unit}\nTukey HSD within each time point (α = 0.05)'
+                    time_label='Hours since germination', order=None, *, unit='seedlings', scope='', points=None,
+                    interval=None):
+    """Bars of the group means ± SD at each endpoint; points ((group, hour) -> values) adds a dot per seedling.
+    interval (hours): each bar is the interval of that length ending at its endpoint, as growth rates are."""
+    within = f'each {interval:g}-hour interval' if interval else 'each time point'
+    title = f'{labels[metric]} · Mean ± SD of {unit}\nTukey HSD within {within} (α = 0.05)'
     if metric in SHOOT_COLOUR_METRICS:
         title += '\nNight endpoints use the closest daylight frame'
     if scope:
@@ -665,7 +668,7 @@ def endpoint_figure(stats, metric, time_key='hours_since_germination', labels=GR
     spacing = 0.84 / max(1, len(hours))
     foreground = _chart_foreground()
     for index, (hour, color) in enumerate(zip(hours, palette)):
-        label = f'{hour:g} h'
+        when = label = f'{hour - interval:g}–{hour:g} h' if interval else f'{hour:g} h'
         for pos, group in enumerate(groups):
             row = lookup.get((group, hour))
             if row is None:
@@ -682,7 +685,7 @@ def endpoint_figure(stats, metric, time_key='hours_since_germination', labels=GR
             spread = f' ± {value_text(error)} SD' if row['std_dev'] is not None else ''
             letters = f'\nTukey group: {row["tukey_hsd_cld"]}' if row['tukey_hsd_cld'] else ''
             add_hover(ax, [(x - spacing * .45, x + spacing * .45)], [(0, row['mean'])],
-                      [f'{group} · {hour:g} h\nMean {value_text(row["mean"])}{spread} (n = {row["n"]})'
+                      [f'{group} · {when}\nMean {value_text(row["mean"])}{spread} (n = {row["n"]})'
                        f'{letters}'], boxes=True)
             if row['tukey_hsd_cld']:
                 below = row['mean'] < 0

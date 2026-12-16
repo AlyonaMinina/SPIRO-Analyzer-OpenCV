@@ -18,7 +18,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.lines import Line2D
 from PIL import Image, ImageDraw, ImageFont
 
-from spiro_assays_v2 import SELECTED_FRAME, metric_name
+from spiro_assays_v2 import SELECTED_FRAME, growth_rate, metric_name, rate_tracks
 from spiro_base import BG, FG, GREEN, UI_FONT, UI_FONT_SM, playback_delay, plate_labels, rounded_piltk
 from spiro_charts import (CHART_BG, CHART_EDGE, CHART_LEGEND, COLORS, LATERAL_ROOT_COUNT, _chart_foreground, _figure,
                           file_name, germination_curves, group_colors, night_patch, night_spans, shade_nights,
@@ -402,8 +402,10 @@ class GrowthLivePlate(_LivePlateBase):
     With all groups the chart shows group means; with one group, each seedling.
     """
 
-    def __init__(self, pane, pid, group, cropped, trimmed, night_grey, metric, show_masks=True):
+    def __init__(self, pane, pid, group, cropped, trimmed, night_grey, metric, as_rate=False, show_masks=True):
         self.pid, self.metric = pid, metric
+        # A length or area can be shown as its growth rate (see growth_rate); other measurements cannot.
+        rate = growth_rate(metric, pane.metrics[metric]) if as_rate else None
         self.frames = list(pane.frames(pid))
         result = pane.results.get(pid) if pane.current(pid) else None
         tracked = sorted({row.frame_idx for row in result['rows']}) if result else []
@@ -420,8 +422,9 @@ class GrowthLivePlate(_LivePlateBase):
         reference = pane._time_settings(pid)[1]
         inside = 1 <= reference <= len(self.frames)
         self.zero = self.frames[reference - 1].elapsed_h if inside else 0.0
-        label = pane.metrics[metric]
+        label = self.label = rate[1] if rate else pane.metrics[metric]
         name = metric_name(label)
+        self.rate = rate is not None
         # The same title as the germination live chart; the y axis says when the lines are group means.
         self.title = f'{name} on {pid}' if group == ALL_GROUPS else f'{name} · {group} ({pid})'
         if metric == LATERAL_ROOT_COUNT and group == ALL_GROUPS:
@@ -431,7 +434,7 @@ class GrowthLivePlate(_LivePlateBase):
         self.ylabel = label
         self.xlabel = f'Hours since frame {reference}' if inside else 'Elapsed time (h)'
         self.empty_text = 'Track this plate to see the curves'
-        self.lines = self._series(pane.records(SELECTED_FRAME) if result else [], group, metric)
+        self.lines = self._series(pane.records(SELECTED_FRAME) if result else [], group, metric, rate)
         self.ring = {}      # seed id -> colour of its marker, matching its line
         for seed in self.seeds:
             self.ring[seed['id']] = (self.palette.get(self._group_of(seed), '#cccccc') if group == ALL_GROUPS
@@ -448,38 +451,49 @@ class GrowthLivePlate(_LivePlateBase):
     def _data_range(self):
         return [x[0] for _, _, x, _ in self.lines], [x[-1] for _, _, x, _ in self.lines]
 
-    def _series(self, records, group, metric):
-        """[(label, colour, hours, values)]: group means, or one line per seedling of the group."""
+    def _series(self, records, group, metric, rate=None):
+        """[(label, colour, hours, values)]: group means, or one line per seedling of the group. With rate
+        (from growth_rate), each seedling's growth rate, and group means of those rates."""
         daylight = metric in SHOOT_COLOUR_METRICS
         rows = [r for r in records if r['plate_id'] == self.pid and r.get(metric) is not None
                 and (group == ALL_GROUPS or r['group'] == group) and not (daylight and r.get('mode') == 'night')]
         self._seedling_colors = {}
+        points = {}
+        for r in rows:
+            points.setdefault((r['group'], r['seed_number'], r['seed_id']), {})[r['elapsed_h'] - self.zero] = \
+                float(r[metric])
+        seedlings = {}
+        for key, values in points.items():
+            hours = np.array(sorted(values))
+            steps = np.diff(hours)
+            # The longest step a rate may span, as in the other charts (_seed_series).
+            gap = min(6.0, 2.5 * np.median(steps)) if steps.size else 0
+            seedlings[key] = hours, np.array([values[h] for h in hours]), gap
+        if rate is not None:
+            seedlings = rate_tracks(seedlings, rate[2])
         if group == ALL_GROUPS:
             lines = []
-            for name in sorted({r['group'] for r in rows}):
+            for name in sorted({key[0] for key in seedlings}):
                 by_hour = {}
-                for r in rows:
-                    if r['group'] == name:
-                        by_hour.setdefault(r['elapsed_h'] - self.zero, []).append(float(r[metric]))
+                for (grp, _, _), (hours, values, _) in seedlings.items():
+                    if grp == name:
+                        for hour, value in zip(hours, values):
+                            if np.isfinite(value):
+                                by_hour.setdefault(hour, []).append(value)
                 hours = np.array(sorted(by_hour))
-                values = np.array([np.mean(by_hour[h]) for h in hours])
-                lines.append((name, self.palette.get(name, '#cccccc'), hours, values))
-            return [self._broken(line) for line in lines]
-        seedlings = {}
-        for r in rows:
-            seedlings.setdefault((r['seed_number'], r['seed_id']), []).append((r['elapsed_h'] - self.zero,
-                                                                              float(r[metric])))
-        lines = []
+                lines.append((name, self.palette.get(name, '#cccccc'), hours,
+                              np.array([np.mean(by_hour[h]) for h in hours])))
+            return [self._broken(line) for line in lines if line[2].size]
+
         def order(item):
-            number = item[0][0]
+            number = item[0][1]
             return (0, number, '') if isinstance(number, (int, np.integer)) else (1, 0, str(number))
 
-        for index, ((number, sid), points) in enumerate(sorted(seedlings.items(), key=order)):
+        lines = []
+        for index, ((_, number, sid), (hours, values, _)) in enumerate(sorted(seedlings.items(), key=order)):
             color = COLORS[index % len(COLORS)]
             self._seedling_colors[sid] = color
-            points.sort()
-            lines.append((f'Seedling {number}', color, np.array([p[0] for p in points]),
-                          np.array([p[1] for p in points])))
+            lines.append((f'Seedling {number}', color, hours, values))
         return [self._broken(line) for line in lines]
 
     @staticmethod
@@ -524,9 +538,16 @@ class GrowthLivePlate(_LivePlateBase):
             lines += ax.plot(x, y, color=color, linewidth=1.8 if len(self.lines) == 1 else 1.2,
                              drawstyle='steps-post' if discrete else 'default')
             handles.append(Line2D([], [], color=color, linewidth=1.5, label=label))
-        if lines:
-            top = max(float(np.nanmax(y)) for _, _, _, y in self.lines)
-            ax.set_ylim(0, top * 1.08 if top > 0 else 1)
+        finite = [y[np.isfinite(y)] for _, _, _, y in self.lines]
+        finite = np.concatenate(finite) if finite else np.array([])
+        if finite.size:
+            top = max(0.0, float(finite.max()))
+            # A growth rate can fall below zero; a size cannot.
+            bottom = min(0.0, float(finite.min())) if self.rate else 0.0
+            margin = .08 * (top - bottom) or 1
+            ax.set_ylim(bottom - margin if bottom < 0 else 0, top + margin)
+            if self.rate:
+                ax.axhline(0, color='#787878', linewidth=1)
         return lines, handles
 
     def _values_at(self, time):
@@ -574,7 +595,7 @@ class _Host:
 
 class GerminationHost(_Host):
     """Connects a LivePanel to the germination tab."""
-    assay, metrics, masks = 'germination', None, None
+    assay, metrics, masks, rate = 'germination', None, None, None
 
     def __init__(self, app):
         self.app = app
@@ -638,6 +659,8 @@ class GrowthHost(_Host):
         # The traces on the live chart: the mask layers ticked in the Plate view, or none.
         # The tab's own setting, so the plate preview and the live chart agree.
         self.masks = pane.show_masks
+        # Growth rate instead of size: also the tab's setting, shared with its curve and bar charts.
+        self.rate = pane.as_rate
 
     @property
     def slider(self):
@@ -678,13 +701,14 @@ class GrowthHost(_Host):
         return [roi.get('name') for roi in self.pane.get_groups(pid)]
 
     def extra(self):
-        # Which mask layers are shown, and the time reference: a change makes a new chart.
+        # Size or growth rate, which mask layers are shown, and the time reference: a change makes a new chart.
         pane = self.pane
-        return (bool(self.masks.get()), tuple(sorted(layer for layer, shown in pane.visible.items() if shown.get())),
+        return (bool(self.rate.get()), bool(self.masks.get()),
+                tuple(sorted(layer for layer, shown in pane.visible.items() if shown.get())),
                 pane._time_settings(pane.pid)[1] if pane.pid else None)
 
-    def plate(self, pid, group, cropped, trimmed, night, metric, masks, *_extra):
-        return GrowthLivePlate(self.pane, pid, group, cropped, trimmed, night, metric, masks)
+    def plate(self, pid, group, cropped, trimmed, night, metric, as_rate, masks, *_extra):
+        return GrowthLivePlate(self.pane, pid, group, cropped, trimmed, night, metric, as_rate, masks)
 
     def empty_note(self):
         return f'Track the {self.assay} system on this plate to see the curves.'
@@ -716,6 +740,10 @@ class LivePanel(ttk.Frame):
             labels = tuple(self.host.metrics.values())
             self.metric.set(labels[0])
             self._choice(top, 'Measurement', self.metric, labels, 24)
+        self.rate_check = None
+        if self.host.rate is not None:
+            self.rate_check = ttk.Checkbutton(top, text='Growth rate', variable=self.host.rate, command=self.render)
+            self.rate_check.pack(side='left', padx=(8, 0))
         self.style = tk.StringVar(value=CURSOR)
         self._choice(top, 'Style', self.style, (CURSOR, DRAW), 14)
         if self.host.masks is not None:
@@ -792,6 +820,10 @@ class LivePanel(ttk.Frame):
         self.group_combo.configure(values=(ALL_GROUPS, *groups))
         if self.group.get() not in groups:
             self.group.set(ALL_GROUPS)
+        if self.rate_check is not None:
+            # Counts and colour ratios have no growth rate.
+            metric = self._metric_key()
+            self.rate_check.configure(state='normal' if growth_rate(metric, self.host.metrics[metric]) else 'disabled')
         settings = self._settings()
         if settings[:3] != self._framed:
             # Another plate, group or image: start from all of it.
@@ -915,7 +947,7 @@ class LivePanel(ttk.Frame):
         name += f' on {where}'
         if plate.group != ALL_GROUPS and not plate.cropped:
             name += ' (whole plate)'
-        name += ' - ' + (metric_name(self.host.metrics[plate.metric]) if self.host.metrics else 'Germination')
+        name += ' - ' + (metric_name(plate.label) if self.host.metrics else 'Germination')
         return file_name(name)
 
     def export(self):
